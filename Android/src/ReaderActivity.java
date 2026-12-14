@@ -58,7 +58,7 @@ public final class ReaderActivity extends Activity {
         setCutout(true);
         WebSettings w=view.getSettings();
         w.setBlockNetworkLoads(true);
-        CookieHandler.setDefault(new CookieManager(null,CookiePolicy.ACCEPT_ALL));
+        CookieHandler.setDefault(new java.net.CookieManager(null,CookiePolicy.ACCEPT_ALL));
         w.setJavaScriptEnabled(true);w.setDomStorageEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);
         w.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         w.setSupportMultipleWindows(false);w.setTextZoom(100);
