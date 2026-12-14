@@ -211,7 +211,7 @@ actions.go=()=>{
  localBooks=db.books.filter(b=>norm(b.title+b.author).includes(q));
  $('results').innerHTML=localBooks.map(b=>bookRow(b,'read:'+b.id,progress(b))).join('')||empty('没有匹配的本地书籍')
 };
-actions.add=()=>popup('add','添加书籍',row('localBook','导入本地书籍','file')+row('folder','导入文件夹','folder'));
+actions.add=()=>popup('add','添加书籍',row('localBook','导入本地书籍','file')+row('folder','导入文件夹','folder')+row('onlineSearch','在线搜索','search')+row('sourceManager','书源管理','list'));
 function emptyShelf(){
  const cards=['EPUB','PDF','TXT','DOC'].map((t,i)=>
   `<div class="paperCard" style="--idx:${i};--x:${(i-1.5)*59}%;--tilt:${(i-1.5)*13}deg;--y:${i===0||i===3?12:0}px">${ic('file')}<b>${t}</b><i></i></div>`
@@ -221,6 +221,8 @@ function emptyShelf(){
   <h2>从第一本书开始</h2><p>选一本书，或一次导入整个文件夹</p>
   ${btn('localBook',ic('plus')+'导入本地书籍','glass pickBook')}
   ${btn('folder',ic('folder')+'导入文件夹','glass pickFolder')}
+  ${btn('onlineSearch',ic('search')+'在线搜索','glass pickFolder')}
+  ${btn('sourceManager',ic('list')+'书源管理','glass pickFolder')}
  </section>`
 }
 let importing=false;
@@ -287,6 +289,7 @@ function bookPage(key,b,content,actionsHTML){
 const bookButton=(id,label,icon,primary=false)=>btn(id,ic(icon)+label,primary?'primary':'glass pill');
 function savedPage(b,reading){
  let body='<div class="flex space meta"><span>'+ic('book')+progress(b)+'</span><span>'+ic('mark')+(db.marks[b.id]?.length||0)+' 个书签</span></div>';
+ if(b.kind==='online')body+='<p class="sub">书源：'+esc(b.sourceName||b.sourceUrl||'')+'</p>'+row('onlineUpdate:'+b.id,'更新目录','swap')+row('onlineDownloadSaved:'+b.id,'下载全部章节','download');
  body+=awardDetails(b);
  if(!reading)body+=row('remove:'+b.id,'移出书架','bin');
  const left=bookButton('coverOptions:'+b.id,b.photo||b.autoPhoto?'更换封面':'添加封面','image');

@@ -28,6 +28,15 @@ console.log('Testing packaged assets in',out);
  }
  if(op==='pick'){if(o.kind==='folder')return JSON.stringify({count:3,errors:0});if(o.kind==='book')return JSON.stringify({name:'长卷.txt',text:'第一章 晨\n'+'南山有云。\n'.repeat(110)+'第二章 暮\n'+'青山苍苍。\n'.repeat(60)});
  if(o.kind.endsWith('.jpg')){files[o.kind]=fs.readFileSync(pack+'/art/print2.png');return o.kind}}
+ if(op==='pick'&&o.kind==='source')return JSON.stringify({name:'sources.json',text:JSON.stringify([{bookSourceName:'QA源',bookSourceUrl:'https://example.com',searchUrl:'/search?q={{key}}',ruleSearch:{bookList:'class.book@tag.li',name:'tag.a@text',author:'class.author@text',bookUrl:'tag.a@href'},ruleToc:{chapterList:'id.chapters@tag.a',chapterName:'text',chapterUrl:'href'},ruleContent:{content:'id.content@text'}}])});
+ if(op==='fetch'){
+  const pages={'https://example.com/search?q=%E4%B8%89%E4%BD%93':'<ul class="book"><li><a href="/book/1">三体</a><span class="author">刘慈欣</span></li></ul>',
+   'https://example.com/book/1':'<div id="chapters"><a href="/c/1">第一章</a></div>',
+   'https://example.com/c/1':'<div id="content">在线正文第一段。</div>'};
+  if(!pages[o.url])throw Error('unexpected QA fetch '+o.url);
+  return JSON.stringify({status:200,url:o.url,contentType:'text/html',text:pages[o.url]});
+ }
+ if(op==='fetchImage')return o.key;
  if(op==='get'||op==='search'||op==='cover'){errors.push('Unexpected network request');throw Error('Offline test')}
  return ''
  });
@@ -282,6 +291,19 @@ console.log('Testing packaged assets in',out);
  assert((await p.locator('#toast').innerText()).includes('导入 1 本 · 重复 1 本 · 失败 1 项'));
  await tap('add');await tap('folder');await p.waitForFunction(()=>!importing);
  assert.equal(await p.evaluate(()=>db.books.length),initialCount+1);console.log('PASS batch import, duplicate, broken file');
+ // Book sources: import file, manage, online search, add to shelf, read, persist.
+ await tap('add');await tap('sourceManager');await tap('sourceImport');await tap('sourceImportFile');
+ await p.waitForFunction(()=>document.body.innerText.includes('新增 1'));
+ await tap('sourceManager');assert((await p.locator('#sourceList').innerText()).includes('QA源'));
+ await tap('onlineSearch');await p.locator('#onlineQuery').fill('三体');await tap('onlineGo');
+ await p.waitForFunction(()=>document.querySelector('#onlineResults')?.innerText.includes('三体'));
+ await tap('onlineDetail:0');await p.waitForFunction(()=>document.body.innerText.includes('共 1 章'));
+ await tap('onlineRead');await p.waitForSelector('#pages p');await p.waitForFunction(()=>ready);
+ assert((await p.locator('#pages').innerText()).includes('在线正文第一段'));
+ await p.touchscreen.tap(180,330);await tap('exit');
+ await p.reload();await p.waitForSelector('.rail');
+ assert(await p.evaluate(()=>db.books.some(b=>b.kind==='online'&&b.title==='三体')));
+ console.log('PASS book-source import, management, online search, shelf persistence and reading');
  assert.equal(errors.length,0);console.log("PASS local migration and fixed page restore");
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

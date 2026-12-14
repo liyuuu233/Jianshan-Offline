@@ -102,7 +102,17 @@ function sectionAt(n){
   const value=b.fixed?(async()=>{
    const img=new Image();img.className='fixedPage';img.alt=item.title;
    img.src='page/'+b.id+'/'+n;await img.decode();return img
-  })():item.start==null?Promise.resolve(item.text):host('section',{key:b.id,start:item.start,length:item.length});
+  })():item.start!=null?host('section',{key:b.id,start:item.start,length:item.length})
+   :item.text?Promise.resolve(item.text)
+   :b.kind==='online'&&item.url?(async()=>{
+     const cache=linkFile(b,'c'+n+'.txt');
+     const cached=await readLocal(cache);
+     if(cached)return cached;
+     const text=await fetchOnlineChapter(b,item);
+     item.text=text;
+     save(cache,text).catch(()=>{});
+     return text;
+    })():Promise.resolve(item.text||'');
   neighbors.set(n,value);
   value.catch(()=>{if(neighbors.get(n)===value)neighbors.delete(n)})
  }

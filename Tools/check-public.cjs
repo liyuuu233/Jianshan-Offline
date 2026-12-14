@@ -6,7 +6,7 @@ const {execFileSync} = require("node:child_process");
 const apk = process.argv[2] && path.resolve(process.argv[2]);
 process.chdir(path.join(__dirname,".."));
 const files = fs.existsSync(".git")
-  ? execFileSync("git",["ls-files","-z"],{encoding:"utf8"}).split("\0").filter(Boolean)
+  ? execFileSync("git",["ls-files","--cached","--others","--exclude-standard","-z"],{encoding:"utf8"}).split("\0").filter(Boolean)
   : fs.readdirSync(".",{recursive:true}).filter(f=>!fs.lstatSync(f).isDirectory()).map(f=>f.split(path.sep).join("/"));
 const expectedJSON = ["Reader/Assets.xcassets/Contents.json","Reader/Assets.xcassets/AppIcon.appiconset/Contents.json"];
 const read = f => fs.readFileSync(f,"utf8");
@@ -19,7 +19,7 @@ for (const f of files) {
   const data = read(f);
   assert(!/-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}/.test(data),f);
   if (/^(Reader\/.*\.swift|Android\/(src\/.*\.java|assets\/.*|qa\.cjs|build\.sh))$/.test(f)) {
-    const remote = data.replaceAll("https://appassets.androidplatform.net/","");
+    const remote = data.replaceAll("https://appassets.androidplatform.net/","").replaceAll("https://example.com","");
     assert(!/https?:\/\/[a-z0-9]/i.test(remote),"Review embedded URL in "+f);
   }
 }
@@ -35,17 +35,22 @@ for (const f of files) {
 assert(ios.includes("var books: [Book] = []"));
 assert(android.includes("{books:[],marks:{},days:{}"));
 const manifest=read("Android/AndroidManifest.xml");
-assert(!/uses-permission/.test(manifest),"Unexpected Android permission");
-assert(read("Android/src/ReaderActivity.java").includes("setBlockNetworkLoads(true)"));
-for(const f of files.filter(f=>/^(Reader\/.*\.swift|Android\/(src\/.*\.java|assets\/.*))$/.test(f))){
-  assert(!/URLSession|AsyncImage|HttpURLConnection|bookSourceUrl|BookSearch|导入书源|换源|在线搜索|书源管理/.test(read(f)),f);
+assert.deepEqual([...manifest.matchAll(/uses-permission[^>]*android:name="([^"]+)"/g)].map(m=>m[1]),
+  ["android.permission.INTERNET"],"Android may declare only INTERNET for user-imported book sources");
+assert(read("Android/src/ReaderActivity.java").includes("setBlockNetworkLoads(true)"),
+  "WebView network loads must stay blocked; book-source fetching goes through the native host");
+// iOS remains offline-only; Android book sources must not execute imported JS.
+for(const f of files.filter(f=>/^Reader\/.*\.swift$/.test(f))){
+  assert(!/URLSession|AsyncImage|bookSourceUrl|导入书源|在线搜索|书源管理/.test(read(f)),f);
 }
+assert(!/\beval\s*\(|new Function\s*\(/.test(read("Android/assets/sources.js")),
+  "Book-source rules must never be executed as JavaScript");
 
 // Reject accidental use of personal build settings and unlisted runtime resources.
 assert(project.includes('PRODUCT_BUNDLE_IDENTIFIER = "org.jianshan.reader.open";'));
 assert(read("Android/AndroidManifest.xml").includes('package="org.jianshan.reader.open"'));
 const art = Array.from({length:7}, (_, i) => "art/print"+i+".png");
-const web = ["core.js","main.js","books.js","read.js","awards.js","index.html","style.css"];
+const web = ["core.js","main.js","books.js","read.js","awards.js","sources.js","index.html","style.css"];
 assert.deepEqual(files.filter(f=>f.startsWith("Android/assets/")).sort(),web.map(f=>"Android/assets/"+f).sort());
 assert.deepEqual(files.filter(f=>f.startsWith("Reader/") && !f.endsWith(".swift")).sort(),[
   ...expectedJSON, "Reader/Assets.xcassets/AppIcon.appiconset/Icon.png",
@@ -66,4 +71,4 @@ if (apk) {
   }
   console.log("APK matches all",assets.size,"public assets.");
 }
-console.log("Public tree OK:",files.length,"files, zero books, zero sources, zero bundled fonts.");
+console.log("Public tree OK:",files.length,"files, zero books, zero bundled sources, zero bundled fonts.");

@@ -16,11 +16,14 @@ import java.io.*;
 import java.nio.charset.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.net.*;
+import java.util.zip.GZIPInputStream;
 import org.json.*;
 
 public final class ReaderActivity extends Activity {
     static final String HOST="appassets.androidplatform.net";
     final ExecutorService disk=Executors.newSingleThreadExecutor();
+    final ExecutorService network=Executors.newFixedThreadPool(5);
     final ConcurrentHashMap<String,byte[]> answers=new ConcurrentHashMap<>();
     android.widget.FrameLayout root;
     WebView view;
@@ -55,7 +58,7 @@ public final class ReaderActivity extends Activity {
         setCutout(true);
         WebSettings w=view.getSettings();
         w.setBlockNetworkLoads(true);
-        new AtomicFile(new File(getFilesDir(),"user-sources.json")).delete();
+        CookieHandler.setDefault(new CookieManager(null,CookiePolicy.ACCEPT_ALL));
         w.setJavaScriptEnabled(true);w.setDomStorageEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);
         w.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         w.setSupportMultipleWindows(false);w.setTextZoom(100);
@@ -197,7 +200,7 @@ public final class ReaderActivity extends Activity {
         if(!live){super.onBackPressed();return;}
         view.evaluateJavascript("window.backPress?backPress():false",r->{if(!"true".equals(r))moveTaskToBack(true);});
     }
-    @Override protected void onDestroy(){live=false;disk.shutdown();if(view!=null)view.destroy();view=null;super.onDestroy();}
+    @Override protected void onDestroy(){live=false;disk.shutdown();network.shutdown();if(view!=null)view.destroy();view=null;super.onDestroy();}
     File file(String name)throws IOException{
         if(!name.matches("[A-Za-z0-9_-]{1,110}\\.(txt|jpg|json|ttf|otf)"))throw new IOException("文件名无效");
         return new File(getFilesDir(),name);
@@ -360,7 +363,7 @@ public final class ReaderActivity extends Activity {
         }
         @JavascriptInterface public void call(int id,String op,String raw){
             if(op.equals("pick")){runOnUiThread(()->choose(id,raw));return;}
-            disk.execute(()->{
+            (op.equals("fetch")||op.equals("fetchImage")?network:disk).execute(()->{
                 try{
                     JSONObject o=new JSONObject(raw);String k=o.optString("key"),r="";
                     switch(op){
@@ -376,8 +379,12 @@ public final class ReaderActivity extends Activity {
                             new File(getFilesDir(),k+".body").delete();
                             new File(getFilesDir(),k+".import").delete();
                             new File(getFilesDir(),k+".word").delete();
+                            File[] cached=getFilesDir().listFiles((dir,name)->name.startsWith("b"+k+"_c"));
+                            if(cached!=null)for(File f:cached)f.delete();
                             break;
                         case "write":writeLocal(k,o.getString("value"));break;
+                        case "fetch":r=fetchRemote(o).toString();break;
+                        case "fetchImage":r=fetchImage(o);break;
                         case "erase":file(k).delete();break;
                         default:throw new IOException("无效请求");
                     }
@@ -385,6 +392,91 @@ public final class ReaderActivity extends Activity {
                 }catch(Exception e){failed(id,e);}
             });
         }
+    }
+
+    // Native fetching for user-imported book sources. The WebView itself stays
+    // blocked from network loads; only explicit source requests reach here.
+    JSONObject fetchRemote(JSONObject o)throws Exception{
+        RemoteResult result=remote(o,10000000);
+        return new JSONObject().put("status",result.status).put("url",result.url)
+            .put("contentType",result.contentType).put("text",decodeRemote(result.data,result.contentType,o.optString("charset")));
+    }
+    String fetchImage(JSONObject o)throws Exception{
+        String key=o.getString("key");
+        if(!key.matches("book[a-f0-9]{32}[.]jpg"))throw new IOException("封面文件名无效");
+        RemoteResult result=remote(o,20000000);
+        if(result.status>=400)throw new IOException("封面下载失败（HTTP "+result.status+"）");
+        image(key,result.data);
+        return key;
+    }
+    static final class RemoteResult{
+        int status;String url;String contentType;byte[] data;
+    }
+    RemoteResult remote(JSONObject o,int limit)throws Exception{
+        String url=o.getString("url");
+        String method=o.optString("method","GET").toUpperCase(Locale.ROOT);
+        if(!method.equals("GET")&&!method.equals("POST"))throw new IOException("书源请求方法不受支持："+method);
+        String body=o.optString("body","");
+        String charset=o.optString("charset","UTF-8");
+        JSONObject headers=o.optJSONObject("headers");
+        for(int hop=0;hop<6;hop++){
+            URL target=new URL(url);
+            if(!target.getProtocol().equals("http")&&!target.getProtocol().equals("https"))
+                throw new IOException("只支持 http/https 书源地址");
+            HttpURLConnection conn=(HttpURLConnection)target.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);conn.setReadTimeout(20000);
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36 Jianshan/1.7");
+            conn.setRequestProperty("Accept","text/html,application/xhtml+xml,application/json,text/plain,*/*");
+            conn.setRequestProperty("Accept-Encoding","gzip");
+            if(headers!=null){
+                Iterator<String> keys=headers.keys();
+                while(keys.hasNext()){
+                    String name=keys.next();
+                    if(name.equalsIgnoreCase("host")||name.equalsIgnoreCase("content-length")||name.equalsIgnoreCase("connection"))continue;
+                    conn.setRequestProperty(name,headers.optString(name));
+                }
+            }
+            if(method.equals("POST")){
+                byte[] payload=body.getBytes(charset.isEmpty()?"UTF-8":charset);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Length",String.valueOf(payload.length));
+                try(OutputStream out=conn.getOutputStream()){out.write(payload);}
+            }
+            int status=conn.getResponseCode();
+            String location=conn.getHeaderField("Location");
+            if(status>=300&&status<400&&location!=null&&!location.isEmpty()){
+                url=new URL(target,location).toString();
+                if(status==301||status==302||status==303){method="GET";body="";}
+                conn.disconnect();continue;
+            }
+            InputStream input=status>=400?conn.getErrorStream():conn.getInputStream();
+            if(input!=null&&"gzip".equalsIgnoreCase(conn.getContentEncoding()))input=new GZIPInputStream(input);
+            RemoteResult result=new RemoteResult();
+            result.status=status;result.url=url;
+            result.contentType=conn.getContentType()==null?"":conn.getContentType();
+            result.data=input==null?new byte[0]:bytes(input,limit);
+            conn.disconnect();
+            return result;
+        }
+        throw new IOException("书源请求重定向次数过多");
+    }
+    String decodeRemote(byte[] data,String contentType,String requested){
+        String charset=requested==null?"":requested.trim();
+        if(charset.isEmpty()&&contentType!=null){
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("charset=([^;\\s]+)",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(contentType);
+            if(m.find())charset=m.group(1).replaceAll("[\\\"']","");
+        }
+        if(charset.isEmpty()){
+            String head=new String(data,0,Math.min(data.length,4096),StandardCharsets.ISO_8859_1);
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("charset\\s*=\\s*[\\\"']?([A-Za-z0-9._-]+)",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(head);
+            if(m.find())charset=m.group(1);
+        }
+        if(!charset.isEmpty()){
+            try{return new String(data,Charset.forName(charset));}catch(Exception ignored){}
+        }
+        return decode(data);
     }
     void choose(int id,String raw){
         try{
@@ -411,6 +503,7 @@ public final class ReaderActivity extends Activity {
             }
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
             i.setType(kind.endsWith(".jpg")&&!kind.startsWith("paper")?"image/*":"*/*");
+            if(kind.equals("source"))i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/json","text/plain","application/octet-stream"});
             if(kind.startsWith("paper"))i.putExtra(Intent.EXTRA_MIME_TYPES,pickingJSON
                 ?new String[]{"application/json","text/json","text/plain","application/octet-stream"}
                 :new String[]{"image/*","application/octet-stream"});

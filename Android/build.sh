@@ -15,7 +15,7 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/job.XXXXXXXX")
 mkdir -p "$work"/{classes,dex,signer,pack/assets/art}
 assets="$work/pack/assets"
-cp assets/{core.js,books.js,awards.js,main.js,read.js,index.html,style.css} "$assets/"
+cp assets/{core.js,books.js,awards.js,main.js,read.js,sources.js,index.html,style.css} "$assets/"
 cp ../Reader/Art/print[0-6].png "$assets/art/"
 "$aapt" compile --dir res -o "$work/res.zip"
 "$aapt" link -I "$api" --manifest AndroidManifest.xml -o "$work/pack/app.apk" "$work/res.zip"
